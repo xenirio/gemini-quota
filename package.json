@@ -1,0 +1,96 @@
+{
+  "name": "gemini-quota-statusbar",
+  "displayName": "Gemini Quota Status Bar",
+  "description": "Displays Google AI Pro / Antigravity remaining quota and reset countdown in the VS Code status bar.",
+  "publisher": "local",
+  "version": "0.2.0",
+  "license": "MIT",
+  "icon": "assets/icon.png",
+  "galleryBanner": {
+    "color": "#0F172A",
+    "theme": "dark"
+  },
+  "keywords": [
+    "gemini",
+    "antigravity",
+    "quota",
+    "status bar",
+    "google ai"
+  ],
+  "engines": {
+    "vscode": "^1.95.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./extension.js",
+  "scripts": {
+    "package": "node scripts/package-vsix.js",
+    "rebuild": "node scripts/hook-auto-rebuild.js --force"
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "geminiQuota.showDetails",
+        "title": "Gemini Quota: Show Full Details"
+      },
+      {
+        "command": "geminiQuota.showQuickPick",
+        "title": "Gemini Quota: Quick Overview"
+      },
+      {
+        "command": "geminiQuota.refresh",
+        "title": "Gemini Quota: Refresh Now"
+      },
+      {
+        "command": "geminiQuota.signIn",
+        "title": "Gemini Quota: Sign In with Google"
+      },
+      {
+        "command": "geminiQuota.signOut",
+        "title": "Gemini Quota: Sign Out"
+      }
+    ],
+    "configuration": {
+      "title": "Gemini Quota Status Bar",
+      "properties": {
+        "geminiQuota.clickAction": {
+          "type": "string",
+          "default": "dashboard",
+          "enum": [
+            "dashboard",
+            "quickPick",
+            "refresh"
+          ],
+          "enumDescriptions": [
+            "Open the full interactive Quota Details dashboard panel",
+            "Open a compact keyboard-friendly QuickPick quota menu",
+            "Immediately refresh quota without opening a panel"
+          ],
+          "description": "Action performed when clicking the Gemini Quota status bar item."
+        },
+        "geminiQuota.pollIntervalSeconds": {
+          "type": "number",
+          "default": 120,
+          "minimum": 30,
+          "description": "Background polling interval in seconds for refreshing Gemini / Antigravity quota."
+        },
+        "geminiQuota.warningThreshold": {
+          "type": "number",
+          "default": 20,
+          "minimum": 1,
+          "maximum": 100,
+          "description": "Remaining quota percentage below which the status bar shows a warning background (<= 5% shows an error background)."
+        },
+        "geminiQuota.cliCommand": {
+          "type": "string",
+          "default": "",
+          "description": "Optional fallback shell command to query quota (returns JSON or plain text) when no local Antigravity language server is detected."
+        }
+      }
+    }
+  }
+}
