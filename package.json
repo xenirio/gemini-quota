@@ -3,7 +3,7 @@
   "displayName": "Gemini Quota Status Bar",
   "description": "Displays Google AI Pro / Antigravity remaining quota and reset countdown in the VS Code status bar.",
   "publisher": "local",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "license": "MIT",
   "icon": "assets/icon.png",
   "galleryBanner": {
@@ -40,6 +40,10 @@
       {
         "command": "geminiQuota.showQuickPick",
         "title": "Gemini Quota: Quick Overview"
+      },
+      {
+        "command": "geminiQuota.selectStatusBarModels",
+        "title": "Gemini Quota: Select Status Bar Models"
       },
       {
         "command": "geminiQuota.refresh",
@@ -89,6 +93,14 @@
           "type": "string",
           "default": "",
           "description": "Optional fallback shell command to query quota (returns JSON or plain text) when no local Antigravity language server is detected."
+        },
+        "geminiQuota.hiddenModels": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "description": "Model or quota pool names (or model IDs) to hide from the status bar. Use 'Gemini Quota: Select Status Bar Models' or the dashboard toggles to manage this list."
         }
       }
     }

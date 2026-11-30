@@ -26,6 +26,7 @@ const CONFIG_SECTION = 'geminiQuota';
 const STATUS_BAR_CLICK_COMMAND = 'geminiQuota.onStatusBarClick';
 const SHOW_DETAILS_COMMAND = 'geminiQuota.showDetails';
 const SHOW_QUICK_PICK_COMMAND = 'geminiQuota.showQuickPick';
+const SELECT_MODELS_COMMAND = 'geminiQuota.selectStatusBarModels';
 const REFRESH_COMMAND = 'geminiQuota.refresh';
 const SIGN_IN_COMMAND = 'geminiQuota.signIn';
 const SIGN_OUT_COMMAND = 'geminiQuota.signOut';
@@ -1429,11 +1430,50 @@ async function fetchQuota(options = {}) {
 }
 
 /**
- * Formats the status bar text to display all models (or model buckets) and their remaining quota %.
+ * Normalizes a list of hidden model identifiers into a lowercase Set.
  */
-function formatStatusBarText(result, nowMs = Date.now()) {
+function normalizeHiddenModels(hiddenModels) {
+  const set = new Set();
+  if (!hiddenModels) {
+    return set;
+  }
+  const iterable = hiddenModels instanceof Set ? hiddenModels : Array.isArray(hiddenModels) ? hiddenModels : [];
+  for (const item of iterable) {
+    const normalized = String(item || '').trim().toLowerCase();
+    if (normalized) {
+      set.add(normalized);
+    }
+  }
+  return set;
+}
+
+/**
+ * Checks whether a status bar model/pool entry is hidden by user configuration.
+ */
+function isModelHidden(entry, hiddenModels) {
+  if (!entry) {
+    return false;
+  }
+  const hiddenSet = hiddenModels instanceof Set ? hiddenModels : normalizeHiddenModels(hiddenModels);
+  if (hiddenSet.size === 0) {
+    return false;
+  }
+  const candidates = [entry.key, entry.label, entry.name, entry.modelId];
+  for (const candidate of candidates) {
+    const normalized = String(candidate || '').trim().toLowerCase();
+    if (normalized && hiddenSet.has(normalized)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Extracts the deduplicated list of status bar entries from a quota result.
+ */
+function getStatusBarEntries(result, nowMs = Date.now()) {
   if (!result || typeof result.primaryPercent !== 'number') {
-    return '$(sparkle) Gemini: Offline';
+    return [];
   }
 
   const rawEntries =
@@ -1443,47 +1483,95 @@ function formatStatusBarText(result, nowMs = Date.now()) {
       ? result.buckets
       : [];
 
-  if (rawEntries.length > 0) {
-    const seen = new Set();
-    const parts = [];
-    for (const entry of rawEntries) {
-      if (!entry || !Number.isFinite(entry.remainingPercent)) {
-        continue;
-      }
-      let name = String(entry.label || entry.name || entry.modelId || 'Model').trim();
-      if (!name) {
-        continue;
-      }
-      const isFiveHour =
-        entry.window === 'fiveHour' || /\b5[\s-]?hour(?:s|\s+window)?\b/i.test(name);
-      const countdown = isFiveHour ? formatResetCountdown(entry.resetTime, nowMs) : null;
-      if (countdown) {
-        const resetLabel = countdown;
-        const baseName = name
-          .replace(/(?:\s*[·•:\-–—]\s*)?\b5[\s-]?hour(?:s|\s+window)?\b(?:\s*[·•:\-–—]\s*)?/i, ' ')
-          .replace(/\s+/g, ' ')
-          .trim();
-        const dedupKey = baseName ? `${baseName} · ${resetLabel}` : resetLabel;
-        if (seen.has(dedupKey)) {
-          continue;
-        }
-        seen.add(dedupKey);
-        parts.push(
-          baseName
-            ? `${baseName}: ${entry.remainingPercent}% · ${resetLabel}`
-            : `${entry.remainingPercent}% · ${resetLabel}`
-        );
-        continue;
-      }
-      if (seen.has(name)) {
-        continue;
-      }
-      seen.add(name);
-      parts.push(`${name}: ${entry.remainingPercent}%`);
+  const seen = new Set();
+  const entries = [];
+  for (const entry of rawEntries) {
+    if (!entry || !Number.isFinite(entry.remainingPercent)) {
+      continue;
     }
-    if (parts.length > 0) {
-      return `$(sparkle) ${parts.join(' | ')}`;
+    const name = String(entry.label || entry.name || entry.modelId || 'Model').trim();
+    if (!name) {
+      continue;
     }
+    const modelId = entry.modelId ? String(entry.modelId).trim() : '';
+    const isFiveHour =
+      entry.window === 'fiveHour' || /\b5[\s-]?hour(?:s|\s+window)?\b/i.test(name);
+    const countdown = isFiveHour ? formatResetCountdown(entry.resetTime, nowMs) : null;
+    if (countdown) {
+      const resetLabel = countdown;
+      const baseName = name
+        .replace(/(?:\s*[·•:\-–—]\s*)?\b5[\s-]?hour(?:s|\s+window)?\b(?:\s*[·•:\-–—]\s*)?/i, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const dedupKey = baseName ? `${baseName} · ${resetLabel}` : resetLabel;
+      if (seen.has(dedupKey)) {
+        continue;
+      }
+      seen.add(dedupKey);
+      entries.push({
+        key: name,
+        label: name,
+        modelId,
+        remainingPercent: entry.remainingPercent,
+        resetTime: entry.resetTime || null,
+        displayText: baseName
+          ? `${baseName}: ${entry.remainingPercent}% · ${resetLabel}`
+          : `${entry.remainingPercent}% · ${resetLabel}`,
+      });
+      continue;
+    }
+    if (seen.has(name)) {
+      continue;
+    }
+    seen.add(name);
+    entries.push({
+      key: name,
+      label: name,
+      modelId,
+      remainingPercent: entry.remainingPercent,
+      resetTime: entry.resetTime || null,
+      displayText: `${name}: ${entry.remainingPercent}%`,
+    });
+  }
+
+  return entries;
+}
+
+/**
+ * Returns the lowest remaining percentage among visible status bar models (or primaryPercent).
+ */
+function getEffectiveStatusBarPercent(result, hiddenModels = []) {
+  if (!result || typeof result.primaryPercent !== 'number') {
+    return null;
+  }
+  const entries = getStatusBarEntries(result);
+  if (entries.length === 0) {
+    return result.primaryPercent;
+  }
+  const hiddenSet = normalizeHiddenModels(hiddenModels);
+  const visible = entries.filter((entry) => !isModelHidden(entry, hiddenSet));
+  if (visible.length === 0) {
+    return result.primaryPercent;
+  }
+  return Math.min(...visible.map((entry) => entry.remainingPercent));
+}
+
+/**
+ * Formats the status bar text to display visible models (or model buckets) and their remaining quota %.
+ */
+function formatStatusBarText(result, nowMs = Date.now(), hiddenModels = []) {
+  if (!result || typeof result.primaryPercent !== 'number') {
+    return '$(sparkle) Gemini: Offline';
+  }
+
+  const entries = getStatusBarEntries(result, nowMs);
+  if (entries.length > 0) {
+    const hiddenSet = normalizeHiddenModels(hiddenModels);
+    const visible = entries.filter((entry) => !isModelHidden(entry, hiddenSet));
+    if (visible.length > 0) {
+      return `$(sparkle) ${visible.map((entry) => entry.displayText).join(' | ')}`;
+    }
+    return '$(sparkle) Gemini';
   }
 
   return `$(sparkle) Gemini: ${result.primaryPercent}%`;
@@ -1573,7 +1661,142 @@ function getConfig() {
   const clickAction = ['dashboard', 'quickPick', 'refresh'].includes(rawClickAction)
     ? rawClickAction
     : DEFAULT_CLICK_ACTION;
-  return { pollIntervalSeconds, warningThreshold, cliCommand, clickAction };
+  const rawHidden = cfg.get('hiddenModels', []);
+  const hiddenModels = Array.isArray(rawHidden)
+    ? rawHidden.map((item) => String(item || '').trim()).filter(Boolean)
+    : [];
+  return { pollIntervalSeconds, warningThreshold, cliCommand, clickAction, hiddenModels };
+}
+
+async function saveHiddenModels(nextHidden) {
+  if (!vscode) {
+    return;
+  }
+  const seen = new Set();
+  const cleaned = [];
+  for (const item of Array.isArray(nextHidden) ? nextHidden : []) {
+    const trimmed = String(item || '').trim();
+    const key = trimmed.toLowerCase();
+    if (trimmed && !seen.has(key)) {
+      seen.add(key);
+      cleaned.push(trimmed);
+    }
+  }
+  const cfg = vscode.workspace.getConfiguration(CONFIG_SECTION);
+  await cfg.update('hiddenModels', cleaned, vscode.ConfigurationTarget.Global);
+}
+
+async function setModelsVisibility(modelKeys, show, modelIds = []) {
+  if (!vscode || !Array.isArray(modelKeys) || modelKeys.length === 0) {
+    return;
+  }
+  const { hiddenModels } = getConfig();
+  const keys = modelKeys.map((v) => String(v || '').trim()).filter(Boolean);
+  if (keys.length === 0) {
+    return;
+  }
+  const targets = new Set(
+    [...keys, ...(Array.isArray(modelIds) ? modelIds : [])]
+      .map((v) => String(v || '').trim().toLowerCase())
+      .filter(Boolean)
+  );
+  let nextHidden;
+  if (show) {
+    nextHidden = hiddenModels.filter((item) => !targets.has(item.toLowerCase()));
+  } else {
+    nextHidden = [...hiddenModels, ...keys];
+  }
+  await saveHiddenModels(nextHidden);
+  renderStatusBar();
+}
+
+async function toggleModelVisibility(modelKey, modelId = '') {
+  if (!vscode || !modelKey) {
+    return;
+  }
+  const { hiddenModels } = getConfig();
+  const entry = { key: modelKey, label: modelKey, modelId };
+  const currentlyHidden = isModelHidden(entry, hiddenModels);
+  await setModelsVisibility([modelKey], currentlyHidden, modelId ? [modelId] : []);
+}
+
+async function selectStatusBarModels() {
+  if (!vscode) {
+    return;
+  }
+
+  const { hiddenModels } = getConfig();
+  const entries = getStatusBarEntries(lastResult);
+
+  if (entries.length === 0) {
+    if (hiddenModels.length > 0) {
+      const choice = await vscode.window.showInformationMessage(
+        `No quota models are currently loaded, but ${hiddenModels.length} model(s) are hidden in settings.`,
+        'Show All Models',
+        'Refresh Now'
+      );
+      if (choice === 'Show All Models') {
+        await saveHiddenModels([]);
+        renderStatusBar();
+      } else if (choice === 'Refresh Now') {
+        await updateQuota(true);
+      }
+      return;
+    }
+    const choice = await vscode.window.showInformationMessage(
+      'No quota models are loaded yet. Refresh quota first to choose which models appear in the status bar.',
+      'Refresh Now'
+    );
+    if (choice === 'Refresh Now') {
+      await updateQuota(true);
+    }
+    return;
+  }
+
+  const hiddenSet = normalizeHiddenModels(hiddenModels);
+  const quickPick = vscode.window.createQuickPick();
+  quickPick.canSelectMany = true;
+  quickPick.title = 'Select Status Bar Models';
+  quickPick.placeholder = 'Check models to show in the status bar (unchecked models are hidden)';
+  quickPick.matchOnDescription = true;
+  quickPick.matchOnDetail = true;
+
+  const items = entries.map((entry) => ({
+    label: entry.label,
+    description: `${buildProgressBar(entry.remainingPercent, 8)}  ${entry.remainingPercent}%`,
+    detail: entry.modelId && entry.modelId !== entry.label ? entry.modelId : undefined,
+    entry,
+  }));
+
+  quickPick.items = items;
+  quickPick.selectedItems = items.filter((item) => !isModelHidden(item.entry, hiddenSet));
+
+  quickPick.onDidAccept(async () => {
+    const selectedKeys = new Set(quickPick.selectedItems.map((item) => item.entry.key.toLowerCase()));
+    const currentEntryIds = new Set();
+    for (const entry of entries) {
+      currentEntryIds.add(entry.key.toLowerCase());
+      if (entry.modelId) {
+        currentEntryIds.add(entry.modelId.toLowerCase());
+      }
+    }
+
+    // Preserve hidden entries from other quota sources, then add unchecked current entries.
+    const preserved = hiddenModels.filter((item) => !currentEntryIds.has(item.toLowerCase()));
+    const newlyHidden = entries
+      .filter((entry) => !selectedKeys.has(entry.key.toLowerCase()))
+      .map((entry) => entry.key);
+
+    quickPick.hide();
+    await saveHiddenModels([...preserved, ...newlyHidden]);
+    renderStatusBar();
+  });
+
+  quickPick.onDidHide(() => {
+    quickPick.dispose();
+  });
+
+  quickPick.show();
 }
 
 async function syncSignedInState() {
@@ -1586,11 +1809,12 @@ async function syncSignedInState() {
 }
 
 function getViewState() {
-  const { pollIntervalSeconds, warningThreshold } = vscode
+  const { pollIntervalSeconds, warningThreshold, hiddenModels } = vscode
     ? getConfig()
     : {
         pollIntervalSeconds: DEFAULT_POLL_INTERVAL_SECONDS,
         warningThreshold: DEFAULT_WARNING_THRESHOLD,
+        hiddenModels: [],
       };
   return {
     result: lastResult,
@@ -1601,6 +1825,7 @@ function getViewState() {
     errorThreshold: ERROR_THRESHOLD,
     pollIntervalSeconds,
     isSignedIn,
+    hiddenModels,
     formatResetCountdown,
   };
 }
@@ -1612,7 +1837,7 @@ function renderDetailsPanel() {
   detailsPanel.webview.html = buildDashboardHtml(getViewState());
 }
 
-async function handleViewAction(action) {
+async function handleViewAction(action, payload = null) {
   if (!vscode) {
     return;
   }
@@ -1634,6 +1859,27 @@ async function handleViewAction(action) {
       break;
     case 'openQuickPick':
       await showQuickPickMenu();
+      break;
+    case 'selectStatusBarModels':
+      await selectStatusBarModels();
+      break;
+    case 'toggleModelVisibility':
+      if (payload && payload.modelKey) {
+        await toggleModelVisibility(payload.modelKey, payload.modelId || '');
+      }
+      break;
+    case 'setModelsVisibility':
+      if (payload && Array.isArray(payload.modelKeys)) {
+        await setModelsVisibility(
+          payload.modelKeys,
+          Boolean(payload.show),
+          Array.isArray(payload.modelIds) ? payload.modelIds : []
+        );
+      }
+      break;
+    case 'showAllModels':
+      await saveHiddenModels([]);
+      renderStatusBar();
       break;
     case 'copySnapshotCmd':
       await vscode.env.clipboard.writeText(SNAPSHOT_WATCH_COMMAND);
@@ -1672,7 +1918,7 @@ async function showDetailsPanel() {
 
   detailsPanel.webview.onDidReceiveMessage((msg) => {
     if (msg && typeof msg.type === 'string') {
-      handleViewAction(msg.type);
+      handleViewAction(msg.type, msg);
     }
   });
 
@@ -1766,14 +2012,15 @@ function renderStatusBar() {
     return;
   }
 
-  const { warningThreshold, clickAction } = getConfig();
-  statusBarItem.text = formatStatusBarText(lastResult);
+  const { warningThreshold, clickAction, hiddenModels } = getConfig();
+  statusBarItem.text = formatStatusBarText(lastResult, Date.now(), hiddenModels);
 
-  if (!lastResult) {
+  const effectivePercent = getEffectiveStatusBarPercent(lastResult, hiddenModels);
+  if (effectivePercent === null) {
     statusBarItem.backgroundColor = undefined;
-  } else if (lastResult.primaryPercent <= ERROR_THRESHOLD) {
+  } else if (effectivePercent <= ERROR_THRESHOLD) {
     statusBarItem.backgroundColor = new vscode.ThemeColor('statusBarItem.errorBackground');
-  } else if (lastResult.primaryPercent < warningThreshold) {
+  } else if (effectivePercent < warningThreshold) {
     statusBarItem.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
   } else {
     statusBarItem.backgroundColor = undefined;
@@ -1939,6 +2186,10 @@ function activate(context) {
     showQuickPickMenu()
   );
 
+  const selectModelsDisposable = vscode.commands.registerCommand(SELECT_MODELS_COMMAND, () =>
+    selectStatusBarModels()
+  );
+
   const refreshDisposable = vscode.commands.registerCommand(REFRESH_COMMAND, () =>
     updateQuota(true)
   );
@@ -1961,7 +2212,8 @@ function activate(context) {
     }
     if (
       event.affectsConfiguration(`${CONFIG_SECTION}.warningThreshold`) ||
-      event.affectsConfiguration(`${CONFIG_SECTION}.clickAction`)
+      event.affectsConfiguration(`${CONFIG_SECTION}.clickAction`) ||
+      event.affectsConfiguration(`${CONFIG_SECTION}.hiddenModels`)
     ) {
       renderStatusBar();
     }
@@ -1975,6 +2227,7 @@ function activate(context) {
     clickDisposable,
     showDetailsDisposable,
     showQuickPickDisposable,
+    selectModelsDisposable,
     refreshDisposable,
     signInDisposable,
     signOutDisposable,
@@ -2014,7 +2267,11 @@ module.exports = {
   parseQuotaOutput,
   parseAgyQuotaOutput,
   fetchQuotaFromAgy,
-  formatResetCountdown,  formatStatusBarText,
+  formatResetCountdown,
+  getStatusBarEntries,
+  isModelHidden,
+  getEffectiveStatusBarPercent,
+  formatStatusBarText,
   buildTooltipMarkdown,
   buildDashboardHtml,
   buildQuickPickItems,

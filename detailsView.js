@@ -144,6 +144,21 @@ function getSourceMeta(result) {
 }
 
 /**
+ * Checks if a model/pool entry is hidden from the status bar.
+ */
+function isEntryHiddenInStatusBar(name, modelId, hiddenSet) {
+  if (!hiddenSet || hiddenSet.size === 0) {
+    return false;
+  }
+  const normalizedName = String(name || '').trim().toLowerCase();
+  const normalizedId = String(modelId || '').trim().toLowerCase();
+  return (
+    (normalizedName !== '' && hiddenSet.has(normalizedName)) ||
+    (normalizedId !== '' && hiddenSet.has(normalizedId))
+  );
+}
+
+/**
  * Renders the full self-contained HTML for the Quota Details Webview Panel.
  */
 function buildDashboardHtml(state) {
@@ -156,6 +171,7 @@ function buildDashboardHtml(state) {
     errorThreshold = 5,
     pollIntervalSeconds = 120,
     isSignedIn = false,
+    hiddenModels = [],
     formatResetCountdown,
   } = state;
 
@@ -172,6 +188,17 @@ function buildDashboardHtml(state) {
 
   const buckets = result && Array.isArray(result.buckets) ? result.buckets : [];
   const models = result && Array.isArray(result.models) ? result.models : [];
+  const hiddenSet = new Set(
+    (Array.isArray(hiddenModels) ? hiddenModels : [])
+      .map((item) => String(item || '').trim().toLowerCase())
+      .filter(Boolean)
+  );
+  const statusBarEntries = models.length > 0 ? models : buckets;
+  const totalStatusBarCount = statusBarEntries.length;
+  const visibleStatusBarCount = statusBarEntries.filter(
+    (item) => !isEntryHiddenInStatusBar(item.label || item.name, item.modelId, hiddenSet)
+  ).length;
+  const hasHiddenModels = totalStatusBarCount > 0 && visibleStatusBarCount < totalStatusBarCount;
 
   const primaryPercent = result && Number.isFinite(result.primaryPercent) ? result.primaryPercent : null;
   const primaryCountdown = result ? formatResetCountdown(result.primaryResetTime, nowMs) : null;
@@ -227,15 +254,43 @@ function buildDashboardHtml(state) {
         }</span>${absolute ? `<span class="reset-abs">${escapeHtml(absolute)}</span>` : ''}`
       : '<span class="reset-muted">No reset window reported</span>';
 
+    // Determine which status bar keys this card controls.
+    const cardTargets =
+      models.length > 0 && bucketModels.length > 0
+        ? bucketModels.map((label) => {
+            const matched = models.find((m) => (m.label || m.name) === label);
+            return { key: label, modelId: matched && matched.modelId ? matched.modelId : '' };
+          })
+        : [{ key: bucket.name, modelId: bucket.modelId || '' }];
+
+    const cardVisibleCount = cardTargets.filter(
+      (t) => !isEntryHiddenInStatusBar(t.key, t.modelId, hiddenSet)
+    ).length;
+    const isCardShown = cardVisibleCount > 0;
+    const nextCardShow = !isCardShown;
+    const cardTargetKeysJson = escapeHtml(JSON.stringify(cardTargets.map((t) => t.key)));
+    const cardTargetIdsJson = escapeHtml(
+      JSON.stringify(cardTargets.map((t) => t.modelId).filter(Boolean))
+    );
+
     const modelTagsHtml =
       bucketModels.length > 0
         ? `<div class="model-tags">${bucketModels
-            .map((m) => `<span class="model-tag">${escapeHtml(m)}</span>`)
+            .map((m) => {
+              const matched = models.find((item) => (item.label || item.name) === m);
+              const mId = matched && matched.modelId ? matched.modelId : '';
+              const tagHidden = isEntryHiddenInStatusBar(m, mId, hiddenSet);
+              return `<button type="button" class="model-tag model-tag-btn ${
+                tagHidden ? 'is-hidden' : ''
+              }" data-toggle-model="${escapeHtml(m)}" data-toggle-id="${escapeHtml(mId)}" title="${
+                tagHidden ? 'Hidden from status bar — click to show' : 'Shown in status bar — click to hide'
+              }"><span class="vis-dot"></span>${escapeHtml(m)}</button>`;
+            })
             .join('')}</div>`
         : '';
 
     return `
-      <div class="quota-card level-${bHealth.level}">
+      <div class="quota-card level-${bHealth.level}${isCardShown ? '' : ' card-hidden'}">
         <div class="card-top">
           <div class="card-title-wrap">
             <div class="card-title">${escapeHtml(bucket.name)}</div>
@@ -261,8 +316,23 @@ function buildDashboardHtml(state) {
         </div>
 
         <div class="card-reset">
-          <span class="reset-dot"></span>
-          ${resetHtml}
+          <div class="card-reset-info">
+            <span class="reset-dot"></span>
+            ${resetHtml}
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked="${isCardShown ? 'true' : 'false'}"
+            class="switch-btn ${isCardShown ? 'is-on' : 'is-off'}"
+            data-toggle-group="${cardTargetKeysJson}"
+            data-toggle-group-ids="${cardTargetIdsJson}"
+            data-toggle-next-show="${nextCardShow ? '1' : '0'}"
+            title="${isCardShown ? 'Shown in status bar — click to hide' : 'Hidden from status bar — click to show'}"
+          >
+            <span class="switch-label">Status bar</span>
+            <span class="switch-track"><span class="switch-thumb"></span></span>
+          </button>
         </div>
 
         ${modelTagsHtml}
@@ -276,7 +346,7 @@ function buildDashboardHtml(state) {
         ? models
         : buckets.map((b) => ({
             label: b.name,
-            modelId: '',
+            modelId: b.modelId || '',
             family: b.family,
             remainingPercent: b.remainingPercent,
             resetTime: b.resetTime,
@@ -295,11 +365,13 @@ function buildDashboardHtml(state) {
               <th>Quota Remaining</th>
               <th>Status</th>
               <th>Resets</th>
+              <th>Status Bar</th>
             </tr>
           </thead>
           <tbody>
             ${list
               .map((m) => {
+                const modelName = m.label || m.name || 'Model';
                 const pct = Number.isFinite(m.remainingPercent) ? m.remainingPercent : 0;
                 const mHealth = getHealthStatus(pct, warningThreshold, errorThreshold);
                 const countdown = formatResetCountdown(m.resetTime, nowMs);
@@ -310,10 +382,11 @@ function buildDashboardHtml(state) {
                     ? 'Now'
                     : `in ${countdown}`
                   : '—';
+                const isHidden = isEntryHiddenInStatusBar(modelName, m.modelId, hiddenSet);
                 return `
-                  <tr>
+                  <tr class="${isHidden ? 'row-hidden' : ''}">
                     <td>
-                      <div class="model-cell-name">${escapeHtml(m.label || m.name || 'Model')}</div>
+                      <div class="model-cell-name">${escapeHtml(modelName)}</div>
                       ${
                         m.modelId
                           ? `<div class="model-cell-id">${escapeHtml(m.modelId)}</div>`
@@ -336,6 +409,19 @@ function buildDashboardHtml(state) {
                         <span ${resetMs ? `data-reset-ms="${resetMs}" data-short="1"` : ''}>${escapeHtml(resetText)}</span>
                         ${absolute ? `<span class="table-reset-abs">${escapeHtml(absolute)}</span>` : ''}
                       </div>
+                    </td>
+                    <td>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked="${isHidden ? 'false' : 'true'}"
+                        class="switch-btn ${isHidden ? 'is-off' : 'is-on'}"
+                        data-toggle-model="${escapeHtml(modelName)}"
+                        data-toggle-id="${escapeHtml(m.modelId || '')}"
+                        title="${isHidden ? 'Hidden from status bar — click to show' : 'Shown in status bar — click to hide'}"
+                      >
+                        <span class="switch-track"><span class="switch-thumb"></span></span>
+                      </button>
                     </td>
                   </tr>
                 `;
@@ -401,6 +487,10 @@ function buildDashboardHtml(state) {
               <span class="meta-val">Every ${pollIntervalSeconds}s</span>
             </div>
             <div class="meta-chip">
+              <span class="meta-label">Status Bar</span>
+              <span class="meta-val">${visibleStatusBarCount} of ${totalStatusBarCount} shown</span>
+            </div>
+            <div class="meta-chip">
               <span class="meta-label">Warning / Critical</span>
               <span class="meta-val">&lt; ${warningThreshold}% / &le; ${errorThreshold}%</span>
             </div>
@@ -427,13 +517,20 @@ function buildDashboardHtml(state) {
         <div class="section-header">
           <div>
             <h3>Quota Breakdown</h3>
-            <p class="section-sub">Pools sorted by lowest remaining quota first (Gemini prioritized)</p>
+            <p class="section-sub">Pools sorted by lowest remaining quota first · Click any model tag or toggle to show/hide in the status bar</p>
           </div>
-          <div class="segmented" role="tablist" aria-label="View mode">
-            <button class="seg-btn active" data-tab="pools" role="tab" aria-selected="true">Pools (${buckets.length})</button>
-            <button class="seg-btn" data-tab="models" role="tab" aria-selected="false">All Models (${
-              models.length || buckets.length
-            })</button>
+          <div class="section-controls">
+            ${
+              hasHiddenModels
+                ? '<button class="btn btn-secondary btn-sm" data-action="showAllModels">Show All</button>'
+                : ''
+            }
+            <div class="segmented" role="tablist" aria-label="View mode">
+              <button class="seg-btn active" data-tab="pools" role="tab" aria-selected="true">Pools (${buckets.length})</button>
+              <button class="seg-btn" data-tab="models" role="tab" aria-selected="false">All Models (${
+                models.length || buckets.length
+              })</button>
+            </div>
           </div>
         </div>
 
@@ -802,6 +899,13 @@ function buildDashboardHtml(state) {
       color: var(--q-muted);
     }
 
+    .section-controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
     .segmented {
       display: inline-flex;
       background: var(--q-surface);
@@ -929,14 +1033,26 @@ function buildDashboardHtml(state) {
       color: var(--q-fg);
     }
 
+    .quota-card.card-hidden {
+      opacity: 0.72;
+    }
+
     .card-reset {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      font-size: 12px;
+      padding-top: 8px;
+      border-top: 1px solid var(--q-border);
+    }
+
+    .card-reset-info {
       display: flex;
       align-items: center;
       gap: 6px;
       flex-wrap: wrap;
-      font-size: 12px;
-      padding-top: 6px;
-      border-top: 1px solid var(--q-border);
     }
 
     .reset-dot {
@@ -974,6 +1090,94 @@ function buildDashboardHtml(state) {
       background: var(--q-bg);
       border: 1px solid var(--q-border);
       color: var(--q-fg);
+    }
+
+    .model-tag-btn {
+      appearance: none;
+      font-family: inherit;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: opacity 0.15s ease, border-color 0.15s ease;
+    }
+
+    .model-tag-btn:hover {
+      border-color: var(--q-accent);
+    }
+
+    .model-tag-btn.is-hidden {
+      opacity: 0.52;
+      text-decoration: line-through;
+      color: var(--q-muted);
+    }
+
+    .switch-btn {
+      appearance: none;
+      background: transparent;
+      border: none;
+      padding: 0;
+      margin: 0;
+      font-family: inherit;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      color: var(--q-muted);
+      font-size: 11px;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .switch-btn:hover .switch-label {
+      color: var(--q-fg);
+    }
+
+    .switch-track {
+      position: relative;
+      width: 30px;
+      height: 16px;
+      border-radius: 999px;
+      background: var(--q-border);
+      transition: background 0.18s ease;
+      display: inline-block;
+      flex-shrink: 0;
+    }
+
+    .switch-btn.is-on .switch-track {
+      background: var(--q-healthy);
+    }
+
+    .switch-thumb {
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: #ffffff;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+      transition: transform 0.18s ease;
+    }
+
+    .switch-btn.is-on .switch-thumb {
+      transform: translateX(14px);
+    }
+
+    .vis-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--q-healthy);
+      flex-shrink: 0;
+    }
+
+    .is-hidden .vis-dot {
+      background: var(--q-offline);
+    }
+
+    .models-table tr.row-hidden td:first-child {
+      opacity: 0.65;
     }
 
     .models-table-wrap {
@@ -1152,6 +1356,7 @@ function buildDashboardHtml(state) {
             ? '<button class="btn btn-secondary" data-action="signOut">Sign Out</button>'
             : '<button class="btn btn-secondary" data-action="signIn">Sign In</button>'
         }
+        <button class="btn btn-secondary" data-action="selectStatusBarModels">Status Bar Models</button>
         <button class="btn btn-secondary" data-action="openQuickPick">Quick Menu</button>
         <button class="btn btn-secondary" data-action="openSettings">Settings</button>
       </div>
@@ -1169,7 +1374,53 @@ function buildDashboardHtml(state) {
     (function () {
       const vscode = acquireVsCodeApi();
 
+      function applyTab(targetTab) {
+        const poolsEl = document.getElementById('view-pools');
+        const modelsEl = document.getElementById('view-models');
+        if (!poolsEl || !modelsEl) return;
+        document.querySelectorAll('[data-tab]').forEach((el) => {
+          const isActive = el.getAttribute('data-tab') === targetTab;
+          el.classList.toggle('active', isActive);
+          el.setAttribute('aria-selected', isActive ? 'true' : 'false');
+        });
+        poolsEl.classList.toggle('hidden', targetTab !== 'pools');
+        modelsEl.classList.toggle('hidden', targetTab !== 'models');
+      }
+
+      const savedState = vscode.getState();
+      if (savedState && (savedState.activeTab === 'pools' || savedState.activeTab === 'models')) {
+        applyTab(savedState.activeTab);
+      }
+
       document.addEventListener('click', (event) => {
+        const groupToggle = event.target.closest('[data-toggle-group]');
+        if (groupToggle) {
+          try {
+            const modelKeys = JSON.parse(groupToggle.getAttribute('data-toggle-group') || '[]');
+            const modelIds = JSON.parse(groupToggle.getAttribute('data-toggle-group-ids') || '[]');
+            const show = groupToggle.getAttribute('data-toggle-next-show') === '1';
+            vscode.postMessage({
+              type: 'setModelsVisibility',
+              modelKeys,
+              modelIds,
+              show,
+            });
+          } catch (_) {
+            // Ignore malformed payload.
+          }
+          return;
+        }
+
+        const toggleBtn = event.target.closest('[data-toggle-model]');
+        if (toggleBtn) {
+          vscode.postMessage({
+            type: 'toggleModelVisibility',
+            modelKey: toggleBtn.getAttribute('data-toggle-model'),
+            modelId: toggleBtn.getAttribute('data-toggle-id') || '',
+          });
+          return;
+        }
+
         const btn = event.target.closest('[data-action]');
         if (btn) {
           vscode.postMessage({ type: btn.getAttribute('data-action') });
@@ -1179,17 +1430,8 @@ function buildDashboardHtml(state) {
         const tabBtn = event.target.closest('[data-tab]');
         if (tabBtn) {
           const targetTab = tabBtn.getAttribute('data-tab');
-          document.querySelectorAll('[data-tab]').forEach((el) => {
-            const isActive = el.getAttribute('data-tab') === targetTab;
-            el.classList.toggle('active', isActive);
-            el.setAttribute('aria-selected', isActive ? 'true' : 'false');
-          });
-          const poolsEl = document.getElementById('view-pools');
-          const modelsEl = document.getElementById('view-models');
-          if (poolsEl && modelsEl) {
-            poolsEl.classList.toggle('hidden', targetTab !== 'pools');
-            modelsEl.classList.toggle('hidden', targetTab !== 'models');
-          }
+          vscode.setState({ ...(vscode.getState() || {}), activeTab: targetTab });
+          applyTab(targetTab);
         }
       });
 
@@ -1238,6 +1480,7 @@ function buildQuickPickItems(state, vscode) {
     warningThreshold = 20,
     errorThreshold = 5,
     isSignedIn = false,
+    hiddenModels = [],
     formatResetCountdown,
   } = state;
 
@@ -1248,6 +1491,25 @@ function buildQuickPickItems(state, vscode) {
   const updatedStr = updatedAt
     ? updatedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
     : 'Never';
+  const hiddenSet = new Set(
+    (Array.isArray(hiddenModels) ? hiddenModels : [])
+      .map((item) => String(item || '').trim().toLowerCase())
+      .filter(Boolean)
+  );
+  const statusBarList = result
+    ? Array.isArray(result.models) && result.models.length > 0
+      ? result.models
+      : Array.isArray(result.buckets)
+      ? result.buckets
+      : []
+    : [];
+  const visibleCount = statusBarList.filter(
+    (entry) => !isEntryHiddenInStatusBar(entry.label || entry.name, entry.modelId, hiddenSet)
+  ).length;
+  const statusBarDesc =
+    statusBarList.length > 0
+      ? `${visibleCount} of ${statusBarList.length} shown in status bar`
+      : 'Choose which models appear in the status bar';
 
   if (result) {
     items.push({
@@ -1306,6 +1568,11 @@ function buildQuickPickItems(state, vscode) {
       label: '$(dashboard) Open Full Quota Dashboard',
       description: 'Visual cards, progress gauges & all models',
       action: 'openDashboard',
+    },
+    {
+      label: '$(eye) Select Status Bar Models',
+      description: statusBarDesc,
+      action: 'selectStatusBarModels',
     },
     {
       label: '$(refresh) Refresh Quota Now',
