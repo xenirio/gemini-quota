@@ -15,7 +15,7 @@ A lightweight, zero-dependency VS Code extension that displays your current **Go
 - **Threshold Highlighting:** Automatically applies VS Code's warning background below `warningThreshold` (default `20%`) and error background at `<= 5%`.
 - **Rich Hover Tooltip:** Shows compact progress bars, per-group remaining percentages, reset countdowns with exact local reset times, and last updated timestamp.
 - **Zero Dependencies:** Uses only Node.js built-ins (`child_process`, `crypto`, `fs`, `http`, `https`) and the VS Code API.
-- **Automatic Discovery:** Connects to the local Antigravity language server (`ANTIGRAVITY_LS_ADDRESS` / running `language_server_macos_arm` process) via `/exa.language_server_pb.LanguageServerService/GetUserStatus`, reads fresh snapshots from `~/.gemini-quota/quota.json`, falls back to Google Cloud Code API (`cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota`), and supports an optional CLI fallback (`geminiQuota.cliCommand`).
+- **Automatic Discovery:** Queries `agy -p /quota` for weekly and 5-hour limits, connects to the local Antigravity language server (`ANTIGRAVITY_LS_ADDRESS` / running `language_server_macos_arm` process) via `/exa.language_server_pb.LanguageServerService/GetUserStatus`, falls back to Google Cloud Code API (`cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota`), and supports an optional CLI fallback (`geminiQuota.cliCommand`).
 - **Graceful Offline Handling:** Displays `$(sparkle) Gemini: Offline` without throwing errors and surfaces guided troubleshooting & one-click Google sign-in inside the details view.
 
 ## Configuration
@@ -44,13 +44,3 @@ ln -sfn "$(pwd)" ~/.vscode/extensions/gemini-quota-statusbar
 ```
 
 Then reload VS Code via `Cmd+Shift+P` → **Developer: Reload Window**.
-
-## Snapshot mode (Google AI Pro / Antigravity)
-
-The Gemini CLI Google sign-in returns HTTP 403 for Google AI Pro quota. Instead, run inside an `agy` session:
-
-```bash
-node scripts/snapshot-quota.js --watch
-```
-
-This writes `~/.gemini-quota/quota.json`, which the extension reads (snapshots older than 24h are ignored).

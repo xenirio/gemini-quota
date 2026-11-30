@@ -2,10 +2,6 @@
 dist/
 *.vsix
 
-# Agent runtime state & logs
-.agents/rebuild.log
-.agents/.rebuild-pending
-
 # Dependencies & OS files
 node_modules/
 .DS_Store

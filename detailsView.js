@@ -115,15 +115,6 @@ function getSourceMeta(result) {
         label: 'agy /quota',
         detail: 'Weekly + 5-hour limits from `agy -p /quota`',
       };
-    case 'snapshot': {
-      const ageMin = result.snapshotAt
-        ? Math.max(0, Math.round((Date.now() - result.snapshotAt) / 60000))
-        : null;
-      return {
-        label: ageMin !== null ? `Snapshot (${ageMin}m ago)` : 'Snapshot',
-        detail: 'Loaded from ~/.gemini-quota/quota.json (agy session)',
-      };
-    }
     case 'cloud-code':
       return {
         label: 'Google Cloud Code',
@@ -499,20 +490,6 @@ function buildDashboardHtml(state) {
         </div>
       </section>
 
-      ${
-        result.source === 'snapshot'
-          ? `
-        <div class="callout callout-info">
-          <div>
-            <strong>Snapshot Mode Active:</strong> Reading cached Antigravity quota from <code>~/.gemini-quota/quota.json</code>.
-            Run <code>node scripts/snapshot-quota.js --watch</code> inside an <code>agy</code> session to keep it updating live.
-          </div>
-          <button class="btn btn-secondary btn-sm" data-action="copySnapshotCmd">Copy Command</button>
-        </div>
-      `
-          : ''
-      }
-
       <section class="section-block">
         <div class="section-header">
           <div>
@@ -549,19 +526,18 @@ function buildDashboardHtml(state) {
         <h2>Gemini Quota is Offline</h2>
         <p class="offline-reason">${escapeHtml(
           errorReason ||
-            'No running local Antigravity language server, recent snapshot, or Google OAuth session was found.'
+            'No agy CLI, running local Antigravity language server, or Google OAuth session was found.'
         )}</p>
         <div class="offline-actions">
           <button class="btn btn-primary" data-action="refresh">Retry Now</button>
           <button class="btn btn-secondary" data-action="signIn">Sign In with Google</button>
-          <button class="btn btn-secondary" data-action="copySnapshotCmd">Copy agy Snapshot Command</button>
           <button class="btn btn-secondary" data-action="openSettings">Open Settings</button>
         </div>
         <div class="offline-tips">
           <div class="tip-title">Supported Quota Sources (checked in order):</div>
           <ol>
+            <li><strong>Antigravity CLI:</strong> Ensure <code>agy</code> is installed and signed in (queries <code>agy -p /quota</code>).</li>
             <li><strong>Local Antigravity Server:</strong> Open Antigravity IDE or launch VS Code from an <code>agy</code> session.</li>
-            <li><strong>Snapshot File:</strong> Run <code>node scripts/snapshot-quota.js --watch</code> inside an <code>agy</code> session.</li>
             <li><strong>Google Cloud Code OAuth:</strong> Click <em>Sign In with Google</em> above (uses VS Code SecretStorage).</li>
             <li><strong>Custom CLI Command:</strong> Configure <code>geminiQuota.cliCommand</code> in VS Code Settings.</li>
           </ol>

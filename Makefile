@@ -24,7 +24,7 @@ BUMP ?= patch
 # Optional: set DRY_RUN=1 to preview release/publish commands without mutating remotes
 DRY_RUN ?= 0
 
-.PHONY: help info check hooks build install rebuild clean bump bump-patch bump-minor \
+.PHONY: help info check hooks build install clean bump bump-patch bump-minor \
         release publish publish-github publish-marketplace publish-ovsx publish-all \
         _check-clean _check-publisher
 
@@ -54,8 +54,6 @@ check: ## Run JS syntax checks and validate package.json
 	@$(NODE) --check extension.js
 	@$(NODE) --check detailsView.js
 	@$(NODE) --check scripts/package-vsix.js
-	@$(NODE) --check scripts/hook-auto-rebuild.js
-	@$(NODE) --check scripts/snapshot-quota.js
 	@echo "Validating package.json..."
 	@$(NODE) -e "const p = JSON.parse(require('fs').readFileSync('package.json','utf8')); if (!p.name || !p.version || !p.main) { throw new Error('Missing required manifest fields'); }"
 	@echo "All checks passed."
@@ -71,9 +69,6 @@ build: check ## Validate and package the extension into dist/<name>-<version>.vs
 install: build ## Build and install the VSIX into VS Code
 	@$(CODE) --install-extension "$(VSIX)" --force
 	@echo "Installed $(VSIX). Reload VS Code window if not auto-reloaded."
-
-rebuild: ## Rebuild, install into VS Code, and trigger in-place extension reload
-	@$(NODE) scripts/hook-auto-rebuild.js --force
 
 clean: ## Remove generated dist/ artifacts and root .vsix files
 	@rm -rf "$(DIST_DIR)" *.vsix

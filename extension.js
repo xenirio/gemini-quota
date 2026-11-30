@@ -31,7 +31,6 @@ const REFRESH_COMMAND = 'geminiQuota.refresh';
 const SIGN_IN_COMMAND = 'geminiQuota.signIn';
 const SIGN_OUT_COMMAND = 'geminiQuota.signOut';
 const DEFAULT_CLICK_ACTION = 'dashboard';
-const SNAPSHOT_WATCH_COMMAND = 'node scripts/snapshot-quota.js --watch';
 const SECRET_OAUTH_KEY = 'geminiQuota.oauthTokens';
 const DEFAULT_POLL_INTERVAL_SECONDS = 120;
 const MIN_POLL_INTERVAL_SECONDS = 30;
@@ -42,9 +41,6 @@ const AGY_QUOTA_TIMEOUT_MS = 70000;
 const HTTP_TIMEOUT_MS = 4000;
 const CLOUD_TIMEOUT_MS = 8000;
 const OAUTH_TIMEOUT_MS = 180000;
-const RELOAD_SIGNAL_DIR = process.platform === 'win32' ? os.tmpdir() : '/tmp';
-const RELOAD_SIGNAL_FILE = path.join(RELOAD_SIGNAL_DIR, 'gemini-quota-statusbar-reload.json');
-const RELOAD_ACK_FILE = path.join(RELOAD_SIGNAL_DIR, 'gemini-quota-statusbar-reload-ack.json');
 const USER_STATUS_PATH = '/exa.language_server_pb.LanguageServerService/GetUserStatus';
 const CLOUD_CODE_HOST = 'cloudcode-pa.googleapis.com';
 const OAUTH_TOKEN_HOST = 'oauth2.googleapis.com';
@@ -75,8 +71,6 @@ let lastResult = null;
 let lastUpdatedAt = null;
 let lastErrorReason = null;
 let cachedCloudAuth = null;
-let reloadWatcherListener = null;
-let lastHandledReloadToken = null;
 
 /**
  * Promisified execFile with safe buffer limits and timeout.
@@ -1343,32 +1337,10 @@ async function fetchQuotaFromAgy() {
 }
 
 /**
- * Reads ~/.gemini-quota/quota.json (written by scripts/snapshot-quota.js). Ignores snapshots older than 24h.
- */
-function readSnapshotFile() {
-  const file = path.join(os.homedir(), '.gemini-quota', 'quota.json');
-  try {
-    const snap = JSON.parse(fs.readFileSync(file, 'utf8'));
-    const fetchedAtMs = Date.parse(snap.fetchedAt);
-    if (!Number.isFinite(fetchedAtMs) || Date.now() - fetchedAtMs > 24 * 3600 * 1000) {
-      return null;
-    }
-    const parsed = parseUserStatusPayload(snap);
-    if (!parsed) {
-      return null;
-    }
-    parsed.source = 'snapshot';
-    parsed.snapshotAt = fetchedAtMs;
-    return parsed;
-  } catch (_) {
-    return null;
-  }
-}
-
-/**
  * Fetches current quota from:
+ * 0. `agy -p /quota` (weekly + 5-hour limits)
  * 1. Local Antigravity language server (env vars or running language_server_macos_arm)
- * 2. Google Cloud Code API via ~/.gemini/oauth_creds.json (works without Antigravity IDE open)
+ * 2. Google Cloud Code API via stored Google sign-in / ~/.gemini/oauth_creds.json
  * 3. Optional user-configured CLI command
  */
 async function fetchQuota(options = {}) {
@@ -1393,13 +1365,7 @@ async function fetchQuota(options = {}) {
     }
   }
 
-  // 2. Try snapshot file written by scripts/snapshot-quota.js (from an agy session)
-  const snapshot = readSnapshotFile();
-  if (snapshot) {
-    return snapshot;
-  }
-
-  // 3. Try Google Cloud Code API via stored Google sign-in
+  // 2. Try Google Cloud Code API via stored Google sign-in
   let cloudErr = null;
   try {
     const cloudResult = await fetchQuotaFromCloudCode();
@@ -1632,13 +1598,6 @@ function buildTooltipMarkdown(result, updatedAt, errorReason, clickAction = DEFA
 
   lines.push('');
   lines.push(`Last updated: ${timeStr}`);
-  if (result.source === 'snapshot' && result.snapshotAt) {
-    const ageMin = Math.max(0, Math.round((Date.now() - result.snapshotAt) / 60000));
-    lines.push('');
-    lines.push(
-      `_Snapshot from agy session, ${ageMin}m old. Run \`${SNAPSHOT_WATCH_COMMAND}\` inside agy to keep it fresh._`
-    );
-  }
   lines.push('');
   lines.push(clickHint);
   return lines.join('\n');
@@ -1881,10 +1840,6 @@ async function handleViewAction(action, payload = null) {
       await saveHiddenModels([]);
       renderStatusBar();
       break;
-    case 'copySnapshotCmd':
-      await vscode.env.clipboard.writeText(SNAPSHOT_WATCH_COMMAND);
-      vscode.window.showInformationMessage(`Copied to clipboard: ${SNAPSHOT_WATCH_COMMAND}`);
-      break;
     default:
       break;
   }
@@ -2096,76 +2051,6 @@ function restartPollingTimer() {
   }, pollIntervalSeconds * 1000);
 }
 
-function readReloadSignal() {
-  try {
-    if (!fs.existsSync(RELOAD_SIGNAL_FILE)) {
-      return null;
-    }
-    const raw = fs.readFileSync(RELOAD_SIGNAL_FILE, 'utf8').trim();
-    return raw ? JSON.parse(raw) : null;
-  } catch (_) {
-    return null;
-  }
-}
-
-function stopReloadWatcher() {
-  if (reloadWatcherListener) {
-    try {
-      fs.unwatchFile(RELOAD_SIGNAL_FILE, reloadWatcherListener);
-    } catch (_) {
-      // Ignore cleanup errors.
-    }
-    reloadWatcherListener = null;
-  }
-}
-
-function startReloadWatcher() {
-  stopReloadWatcher();
-  if (!vscode) {
-    return;
-  }
-
-  const activatedAt = Date.now();
-  const initialSignal = readReloadSignal();
-  if (initialSignal && initialSignal.token) {
-    lastHandledReloadToken = initialSignal.token;
-  }
-
-  reloadWatcherListener = (curr, prev) => {
-    if (!curr || curr.mtimeMs <= 0 || curr.mtimeMs === prev.mtimeMs) {
-      return;
-    }
-
-    const signal = readReloadSignal();
-    if (!signal || !signal.token || signal.token === lastHandledReloadToken) {
-      return;
-    }
-    if (typeof signal.timestamp === 'number' && signal.timestamp < activatedAt) {
-      lastHandledReloadToken = signal.token;
-      return;
-    }
-
-    lastHandledReloadToken = signal.token;
-    try {
-      fs.writeFileSync(
-        RELOAD_ACK_FILE,
-        JSON.stringify({
-          token: signal.token,
-          acknowledgedAt: Date.now(),
-          pid: process.pid,
-        }),
-        'utf8'
-      );
-    } catch (_) {
-      // Ignore ack write errors.
-    }
-
-    vscode.commands.executeCommand('workbench.action.restartExtensionHost');
-  };
-
-  fs.watchFile(RELOAD_SIGNAL_FILE, { interval: 1000, persistent: false }, reloadWatcherListener);
-}
-
 function activate(context) {
   extensionSecrets = context.secrets || null;
   statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
@@ -2231,18 +2116,15 @@ function activate(context) {
     refreshDisposable,
     signInDisposable,
     signOutDisposable,
-    configDisposable,
-    { dispose: stopReloadWatcher }
+    configDisposable
   );
 
-  startReloadWatcher();
   syncSignedInState();
   restartPollingTimer();
   updateQuota(false);
 }
 
 function deactivate() {
-  stopReloadWatcher();
   if (pollTimer) {
     clearInterval(pollTimer);
     pollTimer = null;
