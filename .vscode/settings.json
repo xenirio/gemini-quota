@@ -1,0 +1,9 @@
+{
+  "github.copilot.chat.commitMessageGeneration.instructions": [
+    {
+      "text": "Always generate a single-line Conventional Commit message with NO body, NO bullet points, and NO extra lines. Format: <type>: <short imperative description> or <type>(<scope>): <short imperative description>. Allowed types: feat, fix, chore, docs, style, refactor, perf, test, build, ci, revert. Keep the message concise (ideally <= 72 characters)."
+    }
+  ],
+  "git.inputValidation": true,
+  "git.inputValidationSubjectLength": 72
+}

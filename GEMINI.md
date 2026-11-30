@@ -42,3 +42,4 @@ A zero-dependency CommonJS VS Code extension (`engines.vscode: ^1.95.0`) that di
 - Escape all dynamic values rendered into Webview HTML (use `escapeHtml` in `detailsView.js`).
 - Keep offline/unauthenticated states non-throwing and graceful (`$(sparkle) Gemini: Offline`).
 - Do not commit generated `.vsix` bundles or `.agents/rebuild.log`.
+- **Commit messages:** Must be a single line starting with a Conventional Commit prefix (`feat`, `fix`, `chore`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `revert`), e.g. `feat: add model filter` or `fix(ui): align countdown`. Enforced by `.githooks/commit-msg` (run `make hooks` or `npm run hooks` on fresh clones) and configured in `.vscode/settings.json`.

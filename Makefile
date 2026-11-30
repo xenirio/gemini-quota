@@ -24,7 +24,7 @@ BUMP ?= patch
 # Optional: set DRY_RUN=1 to preview release/publish commands without mutating remotes
 DRY_RUN ?= 0
 
-.PHONY: help info check build install rebuild clean bump bump-patch bump-minor \
+.PHONY: help info check hooks build install rebuild clean bump bump-patch bump-minor \
         release publish publish-github publish-marketplace publish-ovsx publish-all \
         _check-clean _check-publisher
 
@@ -59,6 +59,11 @@ check: ## Run JS syntax checks and validate package.json
 	@echo "Validating package.json..."
 	@$(NODE) -e "const p = JSON.parse(require('fs').readFileSync('package.json','utf8')); if (!p.name || !p.version || !p.main) { throw new Error('Missing required manifest fields'); }"
 	@echo "All checks passed."
+
+hooks: ## Install repository git hooks (.githooks)
+	@chmod +x .githooks/commit-msg
+	@git config core.hooksPath .githooks
+	@echo "Configured git core.hooksPath to .githooks."
 
 build: check ## Validate and package the extension into dist/<name>-<version>.vsix
 	@$(NODE) scripts/package-vsix.js

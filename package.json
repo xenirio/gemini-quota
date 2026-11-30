@@ -29,7 +29,8 @@
   "main": "./extension.js",
   "scripts": {
     "package": "node scripts/package-vsix.js",
-    "rebuild": "node scripts/hook-auto-rebuild.js --force"
+    "rebuild": "node scripts/hook-auto-rebuild.js --force",
+    "hooks": "git config core.hooksPath .githooks"
   },
   "contributes": {
     "commands": [

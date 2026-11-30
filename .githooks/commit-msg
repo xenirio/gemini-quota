@@ -1,0 +1,87 @@
+#!/bin/sh
+# Enforce single-line Conventional Commit messages:
+#   <type>(<optional-scope>)<!>: <description>
+# Allowed types: feat, fix, chore, docs, style, refactor, perf, test, build, ci, revert
+
+set -eu
+
+MSG_FILE="${1:-}"
+if [ -z "$MSG_FILE" ] || [ ! -f "$MSG_FILE" ]; then
+  echo "commit-msg hook error: commit message file not found." >&2
+  exit 1
+fi
+
+# Strip git scissor section, comment lines (#...), trailing CR, and trailing blank lines
+CLEANED="$(awk '
+  { sub(/\r$/, "") }
+  /^# -+ >8 -+$/ { exit }
+  /^#/ { next }
+  { lines[++n] = $0 }
+  END {
+    while (n > 0 && lines[n] ~ /^[[:space:]]*$/) {
+      n--
+    }
+    for (i = 1; i <= n; i++) {
+      print lines[i]
+    }
+  }
+' "$MSG_FILE")"
+
+# Let git handle completely empty commit messages itself
+if [ -z "$CLEANED" ]; then
+  exit 0
+fi
+
+FIRST_LINE="$(printf '%s\n' "$CLEANED" | sed -n '1p')"
+
+# Allow standard git merge commits
+if printf '%s\n' "$FIRST_LINE" | grep -Eq '^Merge (branch|pull request|remote-tracking branch|tag) '; then
+  exit 0
+fi
+
+# 1. Enforce single-line commit message (no body or bullet list)
+LINE_COUNT="$(printf '%s\n' "$CLEANED" | wc -l | tr -d ' ')"
+if [ "$LINE_COUNT" -ne 1 ]; then
+  cat >&2 <<EOF
+Commit rejected: commit message must be a SINGLE line (found $LINE_COUNT lines).
+
+Expected format:
+  <type>: <short description>
+  <type>(<scope>): <short description>
+
+Allowed types:
+  feat, fix, chore, docs, style, refactor, perf, test, build, ci, revert
+
+Examples:
+  feat: add model filter to status bar
+  fix(ui): align reset countdown text
+  chore: update extension packaging script
+EOF
+  exit 1
+fi
+
+# 2. Enforce Conventional Commit prefix
+PATTERN='^(feat|fix|chore|docs|style|refactor|perf|test|build|ci|revert)(\([a-zA-Z0-9._/-]+\))?!?: [^[:space:]].*$'
+if ! printf '%s\n' "$FIRST_LINE" | grep -Eq "$PATTERN"; then
+  cat >&2 <<EOF
+Commit rejected: commit message must start with a Conventional Commit prefix.
+
+Got:
+  $FIRST_LINE
+
+Expected format:
+  <type>: <short description>
+  <type>(<scope>): <short description>
+
+Allowed types:
+  feat, fix, chore, docs, style, refactor, perf, test, build, ci, revert
+
+Examples:
+  feat: add model filter to status bar
+  fix(ui): align reset countdown text
+  chore: update extension packaging script
+EOF
+  exit 1
+fi
+
+exit 0
